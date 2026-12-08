@@ -1,0 +1,14 @@
+{
+  "name": "greenchit-practice-build",
+  "version": "0.4.2",
+  "private": true,
+  "description": "Synthetic GreenChit practice build for QA training. Not a real system.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": {
+    "express": "4.19.2",
+    "jsonwebtoken": "9.0.2",
+    "multer": "1.4.5-lts.1",
+    "pg": "8.11.5"
+  }
+}

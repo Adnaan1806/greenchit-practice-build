@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GreenChit</title>
+<style>
+  :root { --g:#1f7a4d; --gl:#e6f4ec; --bd:#d8dee4; --tx:#1b1f24; --mu:#5b6570; --bg:#f6f8fa; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; color:var(--tx); background:var(--bg); }
+  header { background:var(--g); color:#fff; padding:10px 20px; display:flex; align-items:center; gap:14px; }
+  header h1 { font-size:18px; margin:0; flex:1; }
+  header small { opacity:.85; }
+  button { font:inherit; padding:6px 12px; border:1px solid var(--bd); background:#fff; border-radius:6px; cursor:pointer; }
+  button.primary { background:var(--g); color:#fff; border-color:var(--g); }
+  button.danger { color:#b42318; border-color:#f0b8b3; }
+  button:disabled { opacity:.5; cursor:default; }
+  input, select, textarea { font:inherit; padding:6px 8px; border:1px solid var(--bd); border-radius:6px; width:100%; }
+  label { display:block; margin:10px 0 3px; color:var(--mu); font-size:12px; }
+  .wrap { display:grid; grid-template-columns: 340px 1fr; gap:16px; padding:16px; max-width:1200px; margin:0 auto; }
+  @media (max-width:800px) { .wrap { grid-template-columns:1fr; } }
+  .card { background:#fff; border:1px solid var(--bd); border-radius:8px; padding:14px; }
+  .login { max-width:360px; margin:60px auto; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .item { padding:8px 10px; border:1px solid var(--bd); border-radius:6px; margin-top:8px; cursor:pointer; background:#fff; }
+  .item.sel { border-color:var(--g); background:var(--gl); }
+  .item .t { display:flex; justify-content:space-between; gap:8px; }
+  .badge { font-size:12px; padding:1px 8px; border-radius:10px; border:1px solid var(--bd); background:#fff; }
+  .s-Draft { background:#eef1f4; } .s-Submitted { background:#fff4d6; border-color:#e8d38a; }
+  .s-Approved { background:#dff3e7; border-color:#a7d9bb; } .s-Rejected { background:#fde4e1; border-color:#f0b8b3; }
+  .s-Paid { background:#dde8fb; border-color:#aac2ef; }
+  table { border-collapse:collapse; width:100%; margin-top:6px; }
+  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--bd); font-size:13px; vertical-align:top; }
+  .thumbs { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0; }
+  .thumbs figure { margin:0; width:96px; font-size:11px; color:var(--mu); word-break:break-all; }
+  .thumbs img { width:96px; height:72px; object-fit:cover; border:1px solid var(--bd); border-radius:4px; background:#eee; }
+  .spin { display:inline-block; width:14px; height:14px; border:2px solid var(--bd); border-top-color:var(--g); border-radius:50%; animation:sp 0.8s linear infinite; vertical-align:middle; }
+  @keyframes sp { to { transform:rotate(360deg); } }
+  .toast { position:fixed; right:16px; bottom:16px; background:#1b1f24; color:#fff; padding:10px 14px; border-radius:8px; display:none; max-width:360px; }
+  .toast.err { background:#b42318; }
+  .muted { color:var(--mu); } h3 { margin:16px 0 4px; font-size:14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>GreenChit <small id="build"></small></h1>
+  <span id="who"></span>
+  <button id="logout" style="display:none">Sign out</button>
+</header>
+<div id="app"></div>
+<div id="toast" class="toast" role="status"></div>
+
+<script>
+const ACCOUNTS = ['acct-claimant-01', 'acct-manager-01', 'acct-finance-01', 'acct-director-01'];
+const CATS = ['Meals', 'Travel', 'Stationery', 'Accommodation', 'Other'];
+let token = null, me = null, claims = [], selected = null, detail = null;
+
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'class') e.className = v;
+    else if (v !== false && v !== null && v !== undefined) e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.append(k.nodeType ? k : document.createTextNode(k));
+  return e;
+}
+const fmt = (n) => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+let toastTimer;
+function toast(msg, err) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.className = 'toast' + (err ? ' err' : ''); t.style.display = 'block';
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.style.display = 'none'; }, 4000);
+}
+async function api(method, url, body) {
+  const opts = { method, headers: { Authorization: 'Bearer ' + token } };
+  if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+  const r = await fetch('/api' + url, opts);
+  const ct = r.headers.get('content-type') || '';
+  const data = ct.includes('json') ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(data.message || ('Request failed (' + r.status + ')'));
+  return data;
+}
+
+function renderLogin() {
+  const app = document.getElementById('app'); app.replaceChildren();
+  const sel = h('select', { id: 'u' }, ACCOUNTS.map((a) => h('option', { value: a }, a)));
+  const pw = h('input', { id: 'p', type: 'password', autocomplete: 'off' });
+  const msg = h('div', { class: 'muted', style: 'margin-top:8px' });
+  const go = async () => {
+    try {
+      const r = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: sel.value, password: pw.value }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.message);
+      token = d.access_token; me = d; await loadClaims(); render();
+    } catch (e) { msg.textContent = e.message; }
+  };
+  pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  app.append(h('div', { class: 'card login' },
+    h('h2', {}, 'Sign in'), h('div', { class: 'muted' }, 'Practice build - synthetic accounts only.'),
+    h('label', {}, 'Account'), sel, h('label', {}, 'Password'), pw,
+    h('div', { style: 'margin-top:12px' }, h('button', { class: 'primary', onclick: go }, 'Sign in')), msg));
+}
+
+async function loadClaims() { claims = await api('GET', '/claims'); }
+async function openClaim(id) { selected = id; detail = await api('GET', '/claims/' + id); render(); }
+async function refresh() { await loadClaims(); if (selected) detail = await api('GET', '/claims/' + selected); render(); }
+
+function claimForm(c) {
+  const cat = h('select', {}, CATS.map((x) => h('option', { value: x, selected: c && c.category === x }, x)));
+  const date = h('input', { type: 'date', value: c ? c.date : '' });
+  const amt = h('input', { type: 'text', inputmode: 'decimal', value: c ? c.amountLkr : '' });
+  const desc = h('textarea', { rows: 3 }, c ? c.description : '');
+  const save = h('button', { class: 'primary', onclick: async () => {
+    const body = { category: cat.value, date: date.value, amountLkr: amt.value, description: desc.value };
+    try {
+      if (c) { await api('PUT', '/claims/' + c.id, body); toast('Claim saved'); await refresh(); }
+      else { const n = await api('POST', '/claims', body); toast('Draft created'); await loadClaims(); await openClaim(n.id); }
+    } catch (e) { toast(e.message, true); }
+  } }, c ? 'Save changes' : 'Create draft');
+  return h('div', {}, h('label', {}, 'Category'), cat, h('label', {}, 'Date'), date, h('label', {}, 'Amount (LKR)'), amt,
+    h('label', {}, 'Description'), desc, h('div', { style: 'margin-top:12px' }, save));
+}
+
+function uploadControl(c) {
+  const file = h('input', { type: 'file', accept: 'image/*' });
+  const status = h('span', { class: 'muted' });
+  const btn = h('button', { onclick: () => {
+    if (!file.files[0]) return toast('Choose a file first', true);
+    const fd = new FormData(); fd.append('file', file.files[0]);
+    const x = new XMLHttpRequest();
+    x.open('POST', '/api/claims/' + c.id + '/receipts');
+    x.setRequestHeader('Authorization', 'Bearer ' + token);
+    status.replaceChildren(h('span', { class: 'spin' }), ' Uploading 0%');
+    x.upload.onprogress = (e) => { if (e.lengthComputable) status.replaceChildren(h('span', { class: 'spin' }), ' Uploading ' + Math.round(100 * e.loaded / e.total) + '%'); };
+    x.onload = async () => {
+      let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
+      status.textContent = '';
+      if (x.status === 201) { toast('Receipt uploaded'); await refresh(); } else toast(d.message || ('Upload failed (' + x.status + ')'), true);
+    };
+    x.send(fd);
+  } }, 'Upload receipt');
+  return h('div', { class: 'row' }, file, btn, status);
+}
+
+function actions(c) {
+  const mine = c.claimant === me.username, st = c.status, bar = h('div', { class: 'row', style: 'margin:10px 0' });
+  const run = (path, body, okMsg) => async () => {
+    try { const r = await api('POST', '/claims/' + c.id + path, body && body()); toast(r.message || okMsg); await refresh(); }
+    catch (e) { toast(e.message, true); }
+  };
+  if (mine && st === 'Draft') bar.append(h('button', { class: 'primary', onclick: run('/submit') }, 'Submit'));
+  if (!mine && st === 'Submitted') {
+    bar.append(h('button', { class: 'primary', onclick: run('/approve') }, 'Approve'));
+    const reason = h('input', { placeholder: 'Reason (required to reject)', style: 'max-width:260px' });
+    bar.append(h('button', { class: 'danger', onclick: run('/reject', () => ({ reason: reason.value })) }, 'Reject'), reason);
+    bar.append(h('button', { onclick: run('/request-info', () => ({ reason: reason.value || undefined })) }, 'Request more info'));
+  }
+  return bar;
+}
+
+function renderDetail() {
+  const c = detail, box = h('div', { class: 'card' });
+  const mine = c.claimant === me.username;
+  box.append(h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, 'Claim GC-' + c.id), h('span', { class: 'badge s-' + c.status, 'data-testid': 'status' }, c.status)));
+  box.append(h('div', { class: 'muted' }, c.claimant + ' | ' + c.category + ' | ' + c.date + ' | LKR ' + fmt(c.amountLkr)), h('p', {}, c.description));
+  box.append(actions(c));
+  box.append(h('h3', {}, 'Receipts (' + c.receipts.length + ')'));
+  box.append(h('div', { class: 'thumbs' }, c.receipts.map((r) => h('figure', {},
+    r.blobUrl ? h('img', { src: r.blobUrl, alt: r.filename || 'receipt' }) : h('div', { class: 'muted' }, 'no file'),
+    h('figcaption', {}, r.filename || '(unnamed)')))));
+  if (mine && c.status === 'Draft') { box.append(uploadControl(c), h('h3', {}, 'Edit claim'), claimForm(c)); }
+  box.append(h('h3', {}, 'Approvals'));
+  box.append(h('div', { class: 'muted' }, 'Required: ' + c.requiredApprovals.join(', ') + (c.status === 'Submitted' ? ' | Pending: ' + (c.pendingApprovals.join(', ') || 'none') : '')));
+  if (c.approvals.length) box.append(h('table', {}, h('tr', {}, h('th', {}, 'Role'), h('th', {}, 'By'), h('th', {}, 'At')),
+    c.approvals.map((a) => h('tr', {}, h('td', {}, a.role), h('td', {}, a.approver), h('td', {}, new Date(a.at).toLocaleString())))));
+  box.append(h('h3', {}, 'Audit trail'));
+  box.append(h('table', {}, h('tr', {}, h('th', {}, 'When'), h('th', {}, 'Who'), h('th', {}, 'From'), h('th', {}, 'To'), h('th', {}, 'Reason')),
+    c.audit.map((a) => h('tr', {}, h('td', {}, new Date(a.at).toLocaleString()), h('td', {}, a.actor), h('td', {}, a.from_state || '-'), h('td', {}, a.to_state), h('td', {}, a.reason || '')))));
+  return box;
+}
+
+function render() {
+  document.getElementById('build').textContent = me ? 'build ' + me.build : '';
+  document.getElementById('who').textContent = me ? me.username + ' (' + me.role + ')' : '';
+  const lo = document.getElementById('logout'); lo.style.display = me ? '' : 'none';
+  lo.onclick = () => { token = me = detail = selected = null; renderLogin(); render(); };
+  if (!me) return;
+  const app = document.getElementById('app'); app.replaceChildren();
+  const list = h('div', { class: 'card' }, h('div', { class: 'row' }, h('strong', { style: 'flex:1' }, 'Claims'),
+    h('button', { onclick: () => { selected = null; detail = null; render(); } }, 'New claim')));
+  if (me.role === 'finance') list.append(h('div', { style: 'margin-top:8px' }, h('button', { class: 'primary', onclick: async () => {
+    try {
+      const r = await fetch('/api/exports/payroll', { headers: { Authorization: 'Bearer ' + token } });
+      if (!r.ok) throw new Error((await r.json()).message);
+      const blob = await r.blob(); const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'payroll-export.csv'; a.click();
+      toast('Export complete'); await refresh();
+    } catch (e) { toast(e.message, true); }
+  } }, 'Export approved claims to CSV')));
+  if (!claims.length) list.append(h('div', { class: 'muted', style: 'margin-top:8px' }, 'No claims yet.'));
+  claims.forEach((c) => list.append(h('div', { class: 'item' + (c.id === selected ? ' sel' : ''), onclick: () => openClaim(c.id) },
+    h('div', { class: 't' }, h('strong', {}, 'GC-' + c.id), h('span', { class: 'badge s-' + c.status }, c.status)),
+    h('div', { class: 'muted' }, c.category + ' | LKR ' + fmt(c.amountLkr)))));
+  const right = detail ? renderDetail() : h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'New claim'), claimForm(null));
+  app.append(h('div', { class: 'wrap' }, list, right));
+}
+
+fetch('/api/health').then((r) => r.json()).then((d) => { document.getElementById('build').textContent = 'build ' + d.build; }).catch(() => {});
+renderLogin();
+</script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+# GreenChit practice build - synthetic data only, never a real system.
+services:
+  greenchit-db:
+    image: postgres:16-alpine
+    container_name: greenchit-db
+    environment:
+      POSTGRES_USER: greenchit
+      POSTGRES_PASSWORD: greenchit
+      POSTGRES_DB: greenchit
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - greenchit-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U greenchit -d greenchit"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  greenchit-app:
+    build: .
+    container_name: greenchit-app
+    depends_on:
+      greenchit-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://greenchit:greenchit@greenchit-db:5432/greenchit
+      BUILD_VERSION: "0.4.2"
+      PUBLIC_BASE_URL: http://localhost:3000
+    ports:
+      - "3000:3000"   # UI + API (/api)
+      - "8081:8081"   # token endpoint (stands in for Keycloak)
+    volumes:
+      - greenchit-blobs:/data/blobs   # stands in for Blob Storage
+
+volumes:
+  greenchit-pgdata:
+  greenchit-blobs:
