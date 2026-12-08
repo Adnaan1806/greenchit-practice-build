@@ -26,6 +26,7 @@ services:
       DATABASE_URL: postgres://greenchit:greenchit@greenchit-db:5432/greenchit
       BUILD_VERSION: "0.4.2"
       PUBLIC_BASE_URL: http://localhost:3000
+      UPLOAD_KBPS: "256"   # receipt upload speed in KB/s, so DevTools Offline can interrupt one; 0 = full speed
     ports:
       - "3000:3000"   # UI + API (/api)
       - "8081:8081"   # token endpoint (stands in for Keycloak)

@@ -102,6 +102,7 @@ Claim IDs start at 1001.
 ## Sample files
 
 - `samples/receipts/` has six synthetic receipt images (five JPG, one PNG).
+- Receipt uploads are deliberately slowed to about 256 KB/s (a 9 MiB file takes about 36 s), so you have time to switch Chrome DevTools to **Offline** in the middle of an upload. This is a feature of the practice build, not a defect. To change it, set `UPLOAD_KBPS` in `docker-compose.yml` (`0` = full speed) and run `docker compose up -d --build`.
 - Run `bash samples/make-test-files.sh` to create boundary and bad files in `samples/generated/` (exactly 10 MiB, just over, 10.1 MiB, 11 MiB, 9 MiB for interrupting an upload, and a renamed `.heic`).
 
 ## Notes for testers

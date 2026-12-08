@@ -4,6 +4,7 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const { Transform } = require('stream');
 const { Pool, types } = require('pg');
 types.setTypeParser(1082, (v) => v); // keep DATE columns as plain YYYY-MM-DD strings
 const multer = require('multer');
@@ -19,6 +20,9 @@ const BUILD = process.env.BUILD_VERSION || '0.4.2';
 const FINANCE_THRESHOLD = 50000;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_RECEIPTS = 5;
+// Receipt uploads are read at this rate (KB/s) so that DevTools "Offline" can interrupt one
+// on localhost, where an unthrottled upload finishes in under a second. 0 turns it off.
+const UPLOAD_KBPS = Number(process.env.UPLOAD_KBPS ?? 256);
 const CATEGORIES = ['Meals', 'Travel', 'Stationery', 'Accommodation', 'Other'];
 const ALLOWED_EXT = ['.jpg', '.jpeg', '.png'];
 
@@ -267,6 +271,25 @@ const upload = multer({
   }
 });
 
+// Slow the request body down before multer reads it. multer only touches req.pipe/req.unpipe,
+// so those are pointed at a rate-limited copy of the stream.
+function throttleUpload(req, res, next) {
+  if (!(UPLOAD_KBPS > 0)) return next();
+  const bytesPerMs = (UPLOAD_KBPS * 1024) / 1000;
+  const started = Date.now();
+  let seen = 0;
+  const slow = new Transform({
+    transform(chunk, enc, cb) {
+      seen += chunk.length;
+      setTimeout(() => cb(null, chunk), Math.max(0, started + seen / bytesPerMs - Date.now()));
+    }
+  });
+  req.pipe(slow);
+  req.pipe = (dest, opts) => slow.pipe(dest, opts);
+  req.unpipe = (dest) => slow.unpipe(dest);
+  next();
+}
+
 api.post('/claims/:id/receipts', auth, loadClaim,
   wrap(async (req, res, next) => {
     const c = req.claim;
@@ -279,6 +302,7 @@ api.post('/claims/:id/receipts', auth, loadClaim,
     req.receiptId = r.rows[0].id;
     next();
   }),
+  throttleUpload,
   upload.single('file'),
   wrap(async (req, res) => {
     if (!req.file) {
